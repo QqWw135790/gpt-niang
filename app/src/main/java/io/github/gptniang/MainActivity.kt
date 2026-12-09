@@ -2,6 +2,8 @@ package io.github.gptniang
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -21,6 +23,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import java.io.IOException
@@ -112,6 +115,17 @@ class MainActivity : Activity() {
         sizing.addView(slider, fullWidth(8))
         page.addView(sizing, fullWidth(12))
 
+        val power = panel("#FFFFFF")
+        power.addView(Switch(this).apply {
+            text = "低功耗模式"
+            minHeight = dp(48)
+            isChecked = store.powerMode == PetState.PowerMode.LOW_POWER
+            setOnCheckedChangeListener { _, checked -> store.setLowPower(checked) }
+        }, fullWidth())
+        power.addView(label("开启后，动作约 15 帧/秒，并暂停自动散步。", 14, "#5B4B66"))
+        power.addView(action("后台运行设置", false) { showBackgroundGuide() }, fullWidth(8))
+        page.addView(power, fullWidth(12))
+
         val assets = panel("#FFFFFF")
         assets.addView(label("角色素材", 16, "#372745", bold = true))
         importButton = action("从手机导入 PNG 或 WebP", false) { selectImage() }
@@ -160,13 +174,45 @@ class MainActivity : Activity() {
             startPet()
         } else {
             waitingForOverlay = true
-            try {
-                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-            } catch (_: android.content.ActivityNotFoundException) {
+            if (!openSettings(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))) {
                 waitingForOverlay = false
-                Toast.makeText(this, "请在系统设置中允许 GPT娘 显示在其他应用上层。", Toast.LENGTH_LONG).show()
+                showBackgroundGuide()
             }
         }
+    }
+
+    private fun showBackgroundGuide() {
+        val overlay = "在系统设置中允许 GPT娘 显示在其他应用上层。"
+        val background = "如果切换应用后桌宠消失，可检查 GPT娘 的电池优化和后台限制。隐藏桌宠会停止前台服务。"
+        val vivo = "vivo 设备可在设置或 i管家中查找「悬浮窗」，并在电池设置中查找「后台高耗电」或「后台耗电管理」。在相应页面找到 GPT娘 并允许。若多任务卡片提供锁定选项，可以锁定 GPT娘。菜单名称可能因系统版本而异。"
+        val instructions = if (Build.MANUFACTURER.equals("vivo", ignoreCase = true) ||
+            PetState.defaultsToLowPower(Build.MODEL)
+        ) "$overlay\n\n$background\n\n$vivo" else "$overlay\n\n$background"
+
+        AlertDialog.Builder(this)
+            .setTitle("悬浮与后台运行")
+            .setMessage(instructions)
+            .setNeutralButton("关闭", null)
+            .setNegativeButton("应用信息") { _, _ -> openAppDetails() }
+            .setPositiveButton("电池优化设置") { _, _ ->
+                if (!openSettings(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))) openAppDetails()
+            }
+            .show()
+    }
+
+    private fun openAppDetails() {
+        if (!openSettings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))) {
+            Toast.makeText(this, "可在系统设置中搜索 GPT娘。", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun openSettings(intent: Intent): Boolean = try {
+        startActivity(intent)
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    } catch (_: SecurityException) {
+        false
     }
 
     private fun startPet() {

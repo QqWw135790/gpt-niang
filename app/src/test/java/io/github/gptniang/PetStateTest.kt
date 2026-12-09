@@ -36,6 +36,24 @@ class PetStateTest {
     }
 
     @Test
+    fun lowPowerDefaultsToOnForTheVivoY93s() {
+        assertTrue(PetState.defaultsToLowPower("V1818CA"))
+        assertTrue(PetState.defaultsToLowPower("vivo Y93s"))
+        assertFalse(PetState.defaultsToLowPower("sdk_gphone64_x86_64"))
+    }
+
+    @Test
+    fun lowPowerReducesAnimationWorkWhileKeepingInteractiveFrames() {
+        val standard = PetState.PowerMode.STANDARD
+        val lowPower = PetState.PowerMode.LOW_POWER
+        assertEquals(50L, standard.frameIntervalMs)
+        assertEquals(66L, lowPower.frameIntervalMs)
+        assertTrue(standard.automaticWalk)
+        assertFalse(lowPower.automaticWalk)
+        assertTrue(lowPower.blinkIntervalMs > standard.blinkIntervalMs)
+    }
+
+    @Test
     fun trustTheDecodedImageFormatAndLimitSourcePixels() {
         assertTrue(PetState.allowedImage("image/png", 8_000, 6_000))
         assertTrue(PetState.allowedImage("image/webp", 512, 512))

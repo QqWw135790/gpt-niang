@@ -17,7 +17,11 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.sin
 
-internal class PetView(context: Context, private val host: Host) : View(context) {
+internal class PetView(
+    context: Context,
+    private val host: Host,
+    private var powerMode: PetState.PowerMode,
+) : View(context) {
     interface Host {
         fun position(): PetState.Position
         fun move(x: Int, y: Int)
@@ -31,7 +35,10 @@ internal class PetView(context: Context, private val host: Host) : View(context)
         IDLE(0), BLINK(190), WALK(1_450), NUDGE(720), PETTED(900), SLEEP(0)
     }
 
-    private val texture = BitmapFactory.decodeResource(resources, R.drawable.dragon_idle)
+    private val texture by lazy(LazyThreadSafetyMode.NONE) {
+        BitmapFactory.decodeResource(resources, R.drawable.dragon_idle)
+    }
+    private val sprite by lazy(LazyThreadSafetyMode.NONE) { PetSprite() }
     private var custom: Bitmap? = null
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val effectPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -40,7 +47,6 @@ internal class PetView(context: Context, private val host: Host) : View(context)
         typeface = android.graphics.Typeface.DEFAULT_BOLD
     }
     private val destination = RectF()
-    private val mesh = FloatArray((MESH_COLUMNS + 1) * (MESH_ROWS + 1) * 2)
     private val configuration = ViewConfiguration.get(context)
     private val slop = configuration.scaledTouchSlop
     private var screenActive = false
@@ -58,6 +64,9 @@ internal class PetView(context: Context, private val host: Host) : View(context)
     private var walkStart = origin
     private var walkDistance = 0
     private var initialWalkDirection = 1
+
+    val targetFps: Int get() = powerMode.targetFps
+    val animationActive: Boolean get() = screenActive
 
     private val longPress = Runnable {
         if (touching && gesture == PetState.Gesture.WAITING) {
@@ -80,14 +89,14 @@ internal class PetView(context: Context, private val host: Host) : View(context)
                     return
                 }
                 invalidate()
-                postDelayed(this, FRAME_MS)
+                postDelayed(this, powerMode.frameIntervalMs)
                 return
             }
             if (touching || pose == Pose.SLEEP) return
             val now = SystemClock.elapsedRealtime()
             when {
                 PetState.rest(now - lastInteraction) == PetState.Rest.ASLEEP -> startPose(Pose.SLEEP)
-                now >= nextWalk -> {
+                powerMode.automaticWalk && now >= nextWalk -> {
                     walkStart = host.position()
                     initialWalkDirection = host.walkDirection()
                     walkDistance = (30 * resources.displayMetrics.density).toInt() * initialWalkDirection
@@ -100,6 +109,7 @@ internal class PetView(context: Context, private val host: Host) : View(context)
     }
 
     init {
+        visibility = INVISIBLE
         isClickable = true
         isLongClickable = true
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -111,12 +121,27 @@ internal class PetView(context: Context, private val host: Host) : View(context)
         invalidate()
     }
 
+    fun updatePowerMode(mode: PetState.PowerMode) {
+        if (powerMode == mode) return
+        powerMode = mode
+        nextWalk = SystemClock.elapsedRealtime() + WALK_INTERVAL
+        if (!screenActive || pose == Pose.SLEEP) return
+
+        if (pose == Pose.IDLE || (pose == Pose.WALK && !mode.automaticWalk)) {
+            settleIdle()
+        } else {
+            removeCallbacks(pulse)
+            postDelayed(pulse, mode.frameIntervalMs)
+        }
+    }
+
     fun setScreenActive(active: Boolean) {
         if (screenActive == active) return
         screenActive = active
         touching = false
         removeCallbacks(longPress)
         removeCallbacks(pulse)
+        visibility = if (active) VISIBLE else INVISIBLE
         if (active) {
             if (PetState.rest(SystemClock.elapsedRealtime() - lastInteraction) == PetState.Rest.ASLEEP) {
                 startPose(Pose.SLEEP)
@@ -138,6 +163,7 @@ internal class PetView(context: Context, private val host: Host) : View(context)
     }
 
     override fun onDraw(canvas: Canvas) {
+        if (!screenActive) return
         val bitmap = custom ?: texture
         val phase = if (pose.duration == 0L) 0f else
             ((SystemClock.uptimeMillis() - poseStart).toFloat() / pose.duration).coerceIn(0f, 1f)
@@ -185,38 +211,9 @@ internal class PetView(context: Context, private val host: Host) : View(context)
             Pose.NUDGE, Pose.PETTED -> wave(phase * 2f)
             else -> 0f
         }
-        val stride = wave(phase * 2f)
-        var index = 0
-        for (row in 0..MESH_ROWS) {
-            val y = row.toFloat() / MESH_ROWS
-            for (column in 0..MESH_COLUMNS) {
-                val x = column.toFloat() / MESH_COLUMNS
-                val eyeWeight = maxOf(eyeZone(x, .394f), eyeZone(x, .586f))
-                val compressedY = when {
-                    y < .354f || y > .475f -> y
-                    y < .375f -> blend(y, .354f, .375f, .354f, .387f)
-                    y < .441f -> blend(y, .375f, .441f, .387f, .400f)
-                    else -> blend(y, .441f, .475f, .400f, .475f)
-                }
-                val tailWeight = ((x - .68f) * 4.2f).coerceIn(0f, 1f) *
-                    ((y - .58f) * 3.7f).coerceIn(0f, 1f)
-                val step = if (pose == Pose.WALK && x in .36f.. .61f) {
-                    val direction = if (x < .49f) -1f else 1f
-                    direction * stride * ((y - .82f) / .18f).coerceAtLeast(0f) * .033f
-                } else 0f
-                mesh[index++] = destination.left + (x + tail * tailWeight * .033f) * destination.width()
-                mesh[index++] = destination.top + (y + eyelids * eyeWeight * (compressedY - y) -
-                    tail * tailWeight * .055f + step) * destination.height()
-            }
-        }
-        canvas.drawBitmapMesh(bitmap, MESH_COLUMNS, MESH_ROWS, mesh, 0, null, 0, bitmapPaint)
+        val stride = if (pose == Pose.WALK) wave(phase * 2f) else 0f
+        sprite.draw(canvas, bitmap, destination, eyelids, tail, stride)
     }
-
-    private fun eyeZone(x: Float, center: Float) =
-        ((.079f - abs(x - center)) / .026f).coerceIn(0f, 1f)
-
-    private fun blend(value: Float, start: Float, end: Float, a: Float, b: Float) =
-        a + (value - start) / (end - start) * (b - a)
 
     private fun drawEffect(canvas: Canvas, phase: Float) {
         when (pose) {
@@ -313,7 +310,7 @@ internal class PetView(context: Context, private val host: Host) : View(context)
         poseStart = SystemClock.uptimeMillis()
         pose = newPose
         invalidate()
-        if (screenActive && newPose.duration > 0) postDelayed(pulse, FRAME_MS)
+        if (screenActive && newPose.duration > 0) postDelayed(pulse, powerMode.frameIntervalMs)
     }
 
     private fun settleIdle() {
@@ -323,16 +320,13 @@ internal class PetView(context: Context, private val host: Host) : View(context)
         if (!screenActive) return
         val now = SystemClock.elapsedRealtime()
         val untilSleep = (lastInteraction + PetState.SLEEP_AFTER - now).coerceAtLeast(0L)
-        val untilWalk = (nextWalk - now).coerceAtLeast(0L)
-        postDelayed(pulse, minOf(4_900L, untilSleep, untilWalk))
+        val untilWalk = if (powerMode.automaticWalk) (nextWalk - now).coerceAtLeast(0L) else Long.MAX_VALUE
+        postDelayed(pulse, minOf(powerMode.blinkIntervalMs, untilSleep, untilWalk))
     }
 
     private fun wave(phase: Float): Float = sin(phase * 2 * PI).toFloat()
 
     private companion object {
-        const val FRAME_MS = 50L
         const val WALK_INTERVAL = 24_000L
-        const val MESH_COLUMNS = 32
-        const val MESH_ROWS = 40
     }
 }

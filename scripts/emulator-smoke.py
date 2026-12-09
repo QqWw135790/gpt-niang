@@ -8,6 +8,7 @@ import xml.etree.ElementTree as ET
 
 PACKAGE = "io.github.gptniang"
 COMPONENT = PACKAGE + "/.MainActivity"
+SERVICE = PACKAGE + "/.OverlayService"
 PET = "GPT娘 桌宠"
 MENU = "GPT娘 菜单"
 BOUNDS = re.compile(r"\[(-?\d+),\s*(-?\d+)\]\[(-?\d+),\s*(-?\d+)\]")
@@ -44,7 +45,7 @@ def window(title, *, visible=True):
     sections = re.split(r"(?m)^\s*Window #\d+ ", output)
     for section in sections[1:]:
         if title in section.splitlines()[0]:
-            if visible and ("isVisible=false" in section or "isReadyForDisplay()=false" in section):
+            if visible and re.search(r"isVisible=false|isReadyForDisplay\(\)=false|mViewVisibility=0x[48]\b", section):
                 return None
             match = re.search(r"(?:\bmFrame|\bframe)=" + BOUNDS.pattern, section)
             if match:
@@ -93,6 +94,27 @@ def open_app():
     shell("am", "start", "-W", "-n", COMPONENT)
 
 
+def animation_state(active, fps):
+    expected = f"Pet animationActive={str(active).lower()} targetFps={fps}"
+    return expected in shell("dumpsys", "activity", "service", SERVICE)
+
+
+def check_power_controls():
+    services = shell("dumpsys", "activity", "services", PACKAGE)
+    assert "isForeground=true" in services, "The pet service must run in the foreground"
+    wait_for("Standard mode should target 20 FPS", lambda: animation_state(True, 20))
+    tap_text("低功耗模式")
+    wait_for("Low power should target 15 FPS", lambda: animation_state(True, 15))
+
+    if not view("后台运行设置"):
+        _, height = map(int, re.findall(r"(\d+)x(\d+)", shell("wm", "size"))[-1])
+        swipe(16, height * 4 // 5, 16, height // 3, 360)
+    tap_text("后台运行设置")
+    wait_for("Background guidance must open", lambda: view("电池优化设置"))
+    tap_text("关闭")
+    print("PASS API 27 foreground service, background guidance and low-power mode", flush=True)
+
+
 def check(apk, captures):
     shell("input", "keyevent", "KEYCODE_WAKEUP")
     shell("wm", "dismiss-keyguard")
@@ -134,6 +156,9 @@ def check_overlay(api, captures):
     open_app()
     tap_text("显示桌宠")
     original = wait_for("Overlay must attach after permission grant", lambda: window(PET))
+
+    if api == 27:
+        check_power_controls()
 
     shell("input", "keyevent", "KEYCODE_HOME")
     wait_for("Overlay must be visible outside the app", lambda: window(PET))
@@ -182,9 +207,14 @@ def check_overlay(api, captures):
     shell("input", "keyevent", "KEYCODE_SLEEP")
     time.sleep(1)
     assert window(PET, visible=False) is not None
+    if api == 27:
+        wait_for("Animation must be suspended with the screen off", lambda: animation_state(False, 15))
+        assert window(PET) is None
     shell("input", "keyevent", "KEYCODE_WAKEUP")
     shell("wm", "dismiss-keyguard")
     open_app()
+    if api == 27:
+        wait_for("Animation must resume after wake", lambda: animation_state(True, 15))
     tap_text("隐藏桌宠")
     wait_for("Hiding must remove the overlay and stop the service",
              lambda: window(PET, visible=False) is None and not
@@ -193,6 +223,8 @@ def check_overlay(api, captures):
 
     tap_text("显示桌宠")
     wait_for("Pet must be recoverable after hiding", lambda: window(PET))
+    if api == 27:
+        wait_for("Low-power preference must survive restarting the pet", lambda: animation_state(True, 15))
     shell("appops", "set", PACKAGE, "SYSTEM_ALERT_WINDOW", "deny")
     wait_for("Revoking permission must remove the overlay", lambda: window(PET, visible=False) is None)
     print("PASS screen off/on, hide, restore, permission revocation", flush=True)

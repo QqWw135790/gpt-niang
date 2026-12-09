@@ -16,6 +16,16 @@ internal object PetState {
     enum class Gesture { WAITING, PETTING, DRAGGING }
     enum class Rest { AWAKE, ASLEEP }
 
+    enum class PowerMode(val targetFps: Int, val blinkIntervalMs: Long, val automaticWalk: Boolean) {
+        STANDARD(20, 4_900L, true),
+        LOW_POWER(15, 9_800L, false);
+
+        val frameIntervalMs: Long get() = 1_000L / targetFps
+    }
+
+    fun defaultsToLowPower(model: String): Boolean =
+        model.contains("V1818CA", ignoreCase = true) || model.trim().endsWith("Y93s", ignoreCase = true)
+
     fun classifyMovement(inHead: Boolean, distance: Float, slop: Int): Gesture = when {
         distance >= slop * (if (inHead) 3 else 1) -> Gesture.DRAGGING
         inHead && distance >= slop -> Gesture.PETTING

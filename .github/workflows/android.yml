@@ -37,7 +37,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [26, 36]
+        api: [26, 27, 36]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -72,15 +72,28 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - name: Check for an existing published APK
+        id: published
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --json isDraft,assets 2>/dev/null |
+              jq -e --arg apk "GPTNiang-$GITHUB_REF_NAME.apk" \
+                '.isDraft == false and ([.assets[].name] | contains([$apk, "SHA256SUMS.txt"]))' >/dev/null; then
+            echo 'complete=true' >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        if: steps.published.outputs.complete != 'true'
         with:
           distribution: temurin
           java-version: '21'
           cache: gradle
       - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        if: steps.published.outputs.complete != 'true'
         with:
           packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
       - name: Assemble and verify release APK
+        if: steps.published.outputs.complete != 'true'
         env:
           GPT_NIANG_KEYSTORE_BASE64: ${{ secrets.GPT_NIANG_KEYSTORE_BASE64 }}
           GPT_NIANG_STORE_PASSWORD: ${{ secrets.GPT_NIANG_STORE_PASSWORD }}
@@ -106,6 +119,7 @@ jobs:
           cd dist
           sha256sum "GPTNiang-$GITHUB_REF_NAME.apk" > SHA256SUMS.txt
       - name: Publish to GitHub Releases
+        if: steps.published.outputs.complete != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

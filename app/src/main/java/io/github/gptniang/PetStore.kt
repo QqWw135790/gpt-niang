@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import android.util.AtomicFile
 import java.io.File
 import java.io.IOException
@@ -16,9 +17,19 @@ internal class PetStore(private val context: Context) {
     val size: Int get() = preferences.getInt(SIZE, PetState.DEFAULT_SIZE)
         .coerceIn(PetState.MIN_SIZE, PetState.MAX_SIZE)
     val hasCustomImage: Boolean get() = image.baseFile.isFile
+    val powerMode: PetState.PowerMode
+        get() = if (preferences.getBoolean(LOW_POWER, PetState.defaultsToLowPower(Build.MODEL))) {
+            PetState.PowerMode.LOW_POWER
+        } else {
+            PetState.PowerMode.STANDARD
+        }
 
     fun setSize(value: Int) {
         preferences.edit().putInt(SIZE, value).apply()
+    }
+
+    fun setLowPower(enabled: Boolean) {
+        preferences.edit().putBoolean(LOW_POWER, enabled).apply()
     }
 
     fun loadCustomImage(): Bitmap? = synchronized(imageLock) {
@@ -99,6 +110,7 @@ internal class PetStore(private val context: Context) {
     companion object {
         const val SIZE = "size"
         const val IMAGE = "image"
+        const val LOW_POWER = "low_power"
         const val X = "position_x"
         const val Y = "position_y"
         private val imageLock = Any()

@@ -1,6 +1,7 @@
 package io.github.gptniang
 
 import android.app.AppOpsManager
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -26,6 +27,8 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
+import java.io.FileDescriptor
+import java.io.PrintWriter
 import kotlin.math.roundToInt
 
 internal class OverlayService : Service(), PetView.Host {
@@ -41,6 +44,7 @@ internal class OverlayService : Service(), PetView.Host {
             when (key) {
                 PetStore.SIZE -> resizePet()
                 PetStore.IMAGE -> pet?.setMaterial(store.loadCustomImage())
+                PetStore.LOW_POWER -> pet?.updatePowerMode(store.powerMode)
             }
         }
     private val permissionChanged = AppOpsManager.OnOpChangedListener { _, changedPackage ->
@@ -59,9 +63,7 @@ internal class OverlayService : Service(), PetView.Host {
                 }
                 Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
                     if (!Settings.canDrawOverlays(this@OverlayService)) stopSelf()
-                    else if (!(getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked ?: false)) {
-                        pet?.setScreenActive(true)
-                    }
+                    else updateScreenState()
                 }
             }
         }
@@ -109,6 +111,11 @@ internal class OverlayService : Service(), PetView.Host {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun dump(fd: FileDescriptor, writer: PrintWriter, args: Array<out String>) {
+        super.dump(fd, writer, args)
+        pet?.let { writer.println("Pet animationActive=${it.animationActive} targetFps=${it.targetFps}") }
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         resizePet()
@@ -131,7 +138,7 @@ internal class OverlayService : Service(), PetView.Host {
     }
 
     private fun attachPet() {
-        val view = PetView(this, this)
+        val view = PetView(this, this, store.powerMode)
         val params = overlayParams("GPT娘 桌宠")
         updateFrame()
         configureSizeAndPosition(params)
@@ -139,10 +146,14 @@ internal class OverlayService : Service(), PetView.Host {
         windows.addView(view, params)
         petParams = params
         pet = view
-        val interactive = getSystemService(PowerManager::class.java).isInteractive
-        val locked = getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
-        view.setScreenActive(interactive && !locked)
+        updateScreenState()
         setVisible(true)
+    }
+
+    private fun updateScreenState() {
+        val interactive = getSystemService(PowerManager::class.java).isInteractive
+        val locked = getSystemService(KeyguardManager::class.java).isKeyguardLocked
+        pet?.setScreenActive(interactive && !locked)
     }
 
     private fun setVisible(value: Boolean) {

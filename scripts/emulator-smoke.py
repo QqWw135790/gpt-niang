@@ -71,7 +71,18 @@ def tap(x, y):
 
 
 def tap_text(text):
-    tap(*center(wait_for(f"Missing control: {text}", lambda: view(text))))
+    bounds = wait_for(f"Missing control: {text}", lambda: view(text))
+    x, y = center(bounds)
+    pet = window(PET)
+    if pet and pet[1] <= y < pet[3] and pet[0] <= x < pet[2]:
+        left, _, right, _ = bounds
+        # The floating pet itself can receive input over the center of a settings button.
+        for candidate in (left + 8, right - 9):
+            if left <= candidate < right and not pet[0] <= candidate < pet[2]:
+                tap(candidate, y)
+                return
+        raise AssertionError(f"The pet covers the entire control: {text}")
+    tap(x, y)
 
 
 def swipe(x, y, end_x, end_y, milliseconds):

@@ -62,7 +62,10 @@ def view(text):
         return None
     xml = shell("cat", remote_path)
     for item in ET.fromstring(xml).iter("node"):
-        if text in (item.attrib.get("text"), item.attrib.get("content-desc")):
+        label = item.attrib.get("text", "")
+        # Older Android adds the checked state to the accessibility text of a Switch.
+        switch_label = item.attrib.get("class") == "android.widget.Switch" and label.startswith(text + " ")
+        if text in (label, item.attrib.get("content-desc")) or switch_label:
             return tuple(map(int, BOUNDS.fullmatch(item.attrib["bounds"]).groups()))
     return None
 
@@ -103,15 +106,18 @@ def check_power_controls():
     services = shell("dumpsys", "activity", "services", PACKAGE)
     assert "isForeground=true" in services, "The pet service must run in the foreground"
     wait_for("Standard mode should target 20 FPS", lambda: animation_state(True, 20))
+    _, height = map(int, re.findall(r"(\d+)x(\d+)", shell("wm", "size"))[-1])
+    if not view("低功耗模式"):
+        swipe(16, height * 4 // 5, 16, height // 3, 360)
     tap_text("低功耗模式")
     wait_for("Low power should target 15 FPS", lambda: animation_state(True, 15))
 
     if not view("后台运行设置"):
-        _, height = map(int, re.findall(r"(\d+)x(\d+)", shell("wm", "size"))[-1])
         swipe(16, height * 4 // 5, 16, height // 3, 360)
     tap_text("后台运行设置")
     wait_for("Background guidance must open", lambda: view("电池优化设置"))
     tap_text("关闭")
+    swipe(16, height // 4, 16, height * 4 // 5, 360)
     print("PASS API 27 foreground service, background guidance and low-power mode", flush=True)
 
 

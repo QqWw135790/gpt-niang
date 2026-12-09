@@ -110,10 +110,17 @@ def check(apk, captures):
     wait_for("Overlay permission settings should open",
              lambda: re.search(r"(?:topResumedActivity|mResumedActivity).*com.android.settings/",
                                shell("dumpsys", "activity", "activities")))
-    # Bring the existing activity forward without depending on Settings' back stack.
-    shell("am", "start", "-W", "--activity-reorder-to-front", "-n", COMPONENT)
-    wait_for("Returning without granting permission must leave the pet hidden",
-             lambda: view("开启悬浮权限"))
+    # Leave the permission screen through Home before reopening the pet controls.
+    shell("input", "keyevent", "KEYCODE_HOME")
+    open_app()
+    try:
+        wait_for("Returning without granting permission must leave the pet hidden",
+                 lambda: view("开启悬浮权限"))
+    except AssertionError:
+        print(shell("appops", "get", PACKAGE, "SYSTEM_ALERT_WINDOW"), flush=True)
+        print("\n".join(line.strip() for line in shell("dumpsys", "window").splitlines()
+                        if "mCurrentFocus=" in line), flush=True)
+        raise
     assert window(PET, visible=False) is None
     print("PASS permission request and return without a grant", flush=True)
     check_overlay(api, captures)

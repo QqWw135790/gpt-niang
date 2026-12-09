@@ -111,7 +111,7 @@ def check(apk, captures):
              lambda: re.search(r"(?:topResumedActivity|mResumedActivity).*com.android.settings/",
                                shell("dumpsys", "activity", "activities")))
     # Clear the permission screen from the task before reopening the pet controls.
-    shell("am", "start", "-W", "--activity-clear-top", "--activity-single-top", "-n", COMPONENT)
+    shell("am", "start", "--activity-clear-top", "--activity-single-top", "-n", COMPONENT)
     try:
         wait_for("Returning without granting permission must leave the pet hidden",
                  lambda: view("开启悬浮权限"))

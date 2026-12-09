@@ -110,7 +110,8 @@ def check(apk, captures):
     wait_for("Overlay permission settings should open",
              lambda: re.search(r"(?:topResumedActivity|mResumedActivity).*com.android.settings/",
                                shell("dumpsys", "activity", "activities")))
-    shell("input", "keyevent", "KEYCODE_BACK")
+    # Bring the existing activity forward without depending on Settings' back stack.
+    shell("am", "start", "-W", "--activity-reorder-to-front", "-n", COMPONENT)
     wait_for("Returning without granting permission must leave the pet hidden",
              lambda: view("开启悬浮权限"))
     assert window(PET, visible=False) is None
